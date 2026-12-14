@@ -10,7 +10,7 @@ You need JDK 21. The Gradle wrapper (Gradle 8.14) is checked in; do not install 
 
 ```sh
 # Build and test everything, exactly as CI does (.github/workflows/ci.yml)
-./gradlew --no-daemon build -x :platform:core:regulus-ai-persistence:test
+./gradlew --no-daemon build
 
 # One module
 ./gradlew :platform:core:regulus-ai-compliance:test
@@ -35,7 +35,7 @@ No local JDK? The same build runs in Docker:
 ```sh
 docker run --rm --network host -u $(id -u):$(id -g) -e GRADLE_USER_HOME=/gh \
   -v "$HOME/.gradle-regulus:/gh" -v "$PWD:/w" -w /w eclipse-temurin:21-jdk \
-  ./gradlew --no-daemon build -x :platform:core:regulus-ai-persistence:test
+  ./gradlew --no-daemon build
 ```
 
 There is no formatter or linter configured yet. `make lint` and `make format` refer to Spotless, which
