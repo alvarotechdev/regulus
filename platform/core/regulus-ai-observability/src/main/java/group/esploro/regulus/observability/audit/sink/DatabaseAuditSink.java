@@ -84,12 +84,12 @@ public class DatabaseAuditSink implements AuditSink, AutoCloseable {
         }
     }
 
-    private synchronized void flushBatch() {
+    private synchronized boolean flushBatch() {
         List<AuditEvent> batch = new ArrayList<>(batchSize);
         eventQueue.drainTo(batch, batchSize);
 
         if (batch.isEmpty()) {
-            return;
+            return true;
         }
 
         try (Connection conn = dataSource.getConnection()) {
@@ -118,6 +118,8 @@ public class DatabaseAuditSink implements AuditSink, AutoCloseable {
                 }
             }
 
+            return true;
+
         } catch (SQLException e) {
             log.error("Failed to flush audit batch: {}", e.getMessage());
             failedCount.addAndGet(batch.size());
@@ -126,6 +128,8 @@ public class DatabaseAuditSink implements AuditSink, AutoCloseable {
             for (AuditEvent event : batch) {
                 eventQueue.offer(event);
             }
+
+            return false;
         }
     }
 
@@ -301,8 +305,11 @@ public class DatabaseAuditSink implements AuditSink, AutoCloseable {
             Thread.currentThread().interrupt();
         }
 
-        // Final flush
-        flushBatch();
+        // Final flush: keep draining batches while the database accepts them.
+        // A failed batch is re-queued, so stop instead of looping forever.
+        while (!eventQueue.isEmpty() && flushBatch()) {
+            // keep flushing until the queue is empty
+        }
 
         log.info("Database audit sink closed: written={}, failed={}",
             writtenCount.get(), failedCount.get());
