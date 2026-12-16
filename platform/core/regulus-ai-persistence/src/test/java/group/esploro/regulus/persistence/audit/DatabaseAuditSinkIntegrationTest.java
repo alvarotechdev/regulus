@@ -20,6 +20,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import javax.sql.DataSource;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.sql.Timestamp;
 import java.util.Map;
@@ -307,6 +309,76 @@ public class DatabaseAuditSinkIntegrationTest {
         Set<String> persistedIds = Set.copyOf(correlationIds);
 
         assertEquals(Set.of(firstId, lastId), persistedIds);
+    }
+
+    @Test
+    void closeDrainsAllQueuedEvents() throws InterruptedException {
+
+        FailingDataSource failingDataSource = new FailingDataSource(
+                postgres.getJdbcUrl(),
+                postgres.getUsername(),
+                postgres.getPassword()
+        );
+
+        DatabaseAuditSink sink =
+                new DatabaseAuditSink(failingDataSource, 10, 60_000);
+
+        failingDataSource.setFailConnections(true);
+
+        for (int i = 0; i < 25; i++) {
+            sink.write(AuditEvent.builder()
+                    .type(AuditEvent.EventType.LLM_CALL)
+                    .correlationId(UUID.randomUUID().toString())
+                    .build());
+        }
+
+        // Let the pending asynchronous flushes fail while the database is down,
+        // so all 25 events are still queued when close() runs.
+        long lastFailed = -1;
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (System.currentTimeMillis() < deadline) {
+            long failed = sink.getFailedCount();
+            if (sink.getQueueSize() == 25 && failed > 0 && failed == lastFailed) {
+                break;
+            }
+            lastFailed = failed;
+            Thread.sleep(50);
+        }
+
+        failingDataSource.setFailConnections(false);
+
+        sink.close();
+
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM audit_events",
+                Integer.class
+        );
+
+        assertEquals(25, count);
+    }
+
+    private static class FailingDataSource extends DriverManagerDataSource {
+
+        private volatile boolean failConnections;
+
+        FailingDataSource(String url, String username, String password) {
+            setDriverClassName("org.postgresql.Driver");
+            setUrl(url);
+            setUsername(username);
+            setPassword(password);
+        }
+
+        void setFailConnections(boolean failConnections) {
+            this.failConnections = failConnections;
+        }
+
+        @Override
+        public Connection getConnection() throws SQLException {
+            if (failConnections) {
+                throw new SQLException("database down");
+            }
+            return super.getConnection();
+        }
     }
 }
 
