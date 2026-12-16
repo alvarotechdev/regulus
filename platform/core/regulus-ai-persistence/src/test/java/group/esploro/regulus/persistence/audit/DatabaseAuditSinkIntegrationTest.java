@@ -256,6 +256,58 @@ public class DatabaseAuditSinkIntegrationTest {
 
         assertEquals(Set.of(firstId, lastId), persistedIds);
     }
+
+    @Test
+    void rejectsEventWithTooLongUserAgent() {
+
+        DatabaseAuditSink sink =
+                new DatabaseAuditSink(dataSource, 10, 60_000);
+
+        AuditEvent firstEvent = AuditEvent.builder()
+                .type(AuditEvent.EventType.LLM_CALL)
+                .correlationId(UUID.randomUUID().toString())
+                .build();
+
+        AuditEvent invalidEvent = AuditEvent.builder()
+                .type(AuditEvent.EventType.LLM_CALL)
+                .correlationId(UUID.randomUUID().toString())
+                .details(Map.of(
+                        "userAgent", "x".repeat(201)
+                ))
+                .build();
+
+        AuditEvent lastEvent = AuditEvent.builder()
+                .type(AuditEvent.EventType.LLM_CALL)
+                .correlationId(UUID.randomUUID().toString())
+                .build();
+
+        String firstId = firstEvent.correlationId();
+        String lastId = lastEvent.correlationId();
+
+        sink.write(firstEvent);
+        sink.write(invalidEvent);
+        sink.write(lastEvent);
+
+        sink.close();
+
+        // Two valid events must be written.
+        assertEquals(2, sink.getWrittenCount());
+
+        // The invalid event must be counted exactly once.
+        assertEquals(1, sink.getFailedCount());
+
+        // Only the two valid events must exist in the database.
+        List<String> correlationIds = jdbcTemplate.queryForList(
+                "SELECT correlation_id FROM audit_events",
+                String.class
+        );
+
+        assertEquals(2, correlationIds.size());
+
+        Set<String> persistedIds = Set.copyOf(correlationIds);
+
+        assertEquals(Set.of(firstId, lastId), persistedIds);
+    }
 }
 
 
